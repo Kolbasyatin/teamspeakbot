@@ -177,10 +177,12 @@ export class ServerMonitor extends EventEmitter<ServerMonitorEvents> {
 
     //Скоро ожидается простой сервера: опрашивать часто, с коротким таймаутом и подтверждать
     //падение быстрее (параметры — MONITOR_WATCH_*). Режим живёт watchDurationMs или до тех пор,
-    //пока сервер не вернётся в online. Повторный вызов продлевает срок.
+    //пока сервер не вернётся в online. Повторный вызов продлевает срок, но не укорачивает.
     //Зачем: после игры 1.9 A2S молчит при перезапуске меньше, чем обычный путь к offline,
     //и перезапуск перестал быть виден (telegram.md, §11).
-    public watchClosely(serverId: number): void {
+    //durationMs и reason — от того, кто ждёт простоя: после спада игроков перезапуск через минуты,
+    //после обрыва A2S на полном сервере — через секунды (итерация 26).
+    public watchClosely(serverId: number, durationMs: number = this.options.watchDurationMs, reason?: string): void {
         const probe = this.probes.get(serverId);
 
         //Сервер не опрашивается — следить нечем. Не ошибка: сигнал мог прийти по серверу,
@@ -189,11 +191,11 @@ export class ServerMonitor extends EventEmitter<ServerMonitorEvents> {
             return;
         }
 
-        const until = this.now() + this.options.watchDurationMs;
+        const until = Math.max(this.now() + durationMs, this.watchedUntil.get(serverId) ?? 0);
 
         this.watchedUntil.set(serverId, until);
         this.logger.info(
-            {serverId, name: probe.getServerName(), until: new Date(until).toISOString()},
+            {serverId, name: probe.getServerName(), until: new Date(until).toISOString(), reason},
             "Ожидается простой сервера — опрашиваем часто",
         );
         //Таймер сервера взведён по обычному плану, до него может быть несколько секунд.

@@ -44,6 +44,7 @@ export function snapshotFixture(
         players?: number;
         maxPlayers?: number;
         info?: ServerQueryResult;
+        failedChecks?: number;
     } = {},
 ): ServerProbeSnapshot {
     const players = overrides.players;
@@ -57,7 +58,7 @@ export function snapshotFixture(
     return {
         config,
         status: overrides.status ?? "online",
-        failedChecks: 0,
+        failedChecks: overrides.failedChecks ?? 0,
         currentInfo: players === undefined
             ? undefined
             : {players, maxPlayers: overrides.maxPlayers ?? 64, ...overrides.info},

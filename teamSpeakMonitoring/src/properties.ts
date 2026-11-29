@@ -174,11 +174,13 @@ const monitorConfig = convict<MonitorProperties>({
         default: 1_000,
         env: "MONITOR_WATCH_TIMEOUT_MS",
     },
-    //2, а не 1: одна потерянная UDP-датаграмма не должна давать «упал».
+    //3, а не 1: одна потерянная UDP-датаграмма не должна давать «упал». С итерации 26 режим включается
+    //и по первой же неудаче на полном сервере, то есть гораздо чаще, — поэтому 3, а не 2 (решение zalex
+    //2026-11-29): три таймаута по секунде, ~3–5 с, а перезапуск после 1.9.0.42 молчит 20–45 с.
     watchMaxFailedChecks: {
         doc: "Failed checks before offline while a downtime is expected",
         format: "nat",
-        default: 2,
+        default: 3,
         env: "MONITOR_WATCH_MAX_FAILED_CHECKS",
     },
     //Запас от сигнала конца раунда до перезапуска — 79…106 с, простой в каталоге — до ~110 с.
@@ -363,6 +365,8 @@ export interface RoundFinishProperties {
     minBase: number;
     //Ниже этого числа считаем, что сервер перезапустился и историю прошлой сессии надо забыть.
     emptyPlayers: number;
+    //Сколько держать частый опрос после первой неудачи на полном сервере (итерация 26).
+    silenceWatchMs: number;
 }
 
 const roundFinishConfig = convict<RoundFinishProperties>({
@@ -389,6 +393,15 @@ const roundFinishConfig = convict<RoundFinishProperties>({
         format: "nat",
         default: 2,
         env: "ROUND_FINISH_EMPTY_PLAYERS",
+    },
+    //После 1.9.0.42 игроки не расходятся до перезапуска: признак конца раунда — сам обрыв A2S
+    //на полном сервере. Перезапуск молчит 20–45 с, минуты хватает с запасом; не подтвердился —
+    //значит, потерялась датаграмма, и частый опрос сам выключается.
+    silenceWatchMs: {
+        doc: "How long fast polling lasts after the first failure on a full server",
+        format: "nat",
+        default: 60_000,
+        env: "ROUND_FINISH_SILENCE_WATCH_MS",
     },
 });
 

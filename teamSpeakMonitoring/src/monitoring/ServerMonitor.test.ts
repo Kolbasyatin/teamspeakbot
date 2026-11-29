@@ -406,6 +406,48 @@ test("ожидаемого простоя не случилось — режим
     }
 });
 
+test("короткий срок режима не укорачивает уже идущий длинный, а свой — соблюдает", async () => {
+    let clock = 0;
+    const a2s = createQuerier(ANSWER);
+    const monitor = watchMonitor(a2s, createQuerier(undefined), () => clock);
+
+    try {
+        monitor.syncServers([a2sServer(1, "#1")]);
+        monitor.start();
+        await wait(30);
+
+        //Сначала спад игроков (обычный срок), потом обрыв A2S (минута): действует дольший.
+        monitor.watchClosely(1);
+        monitor.watchClosely(1, 1_000, "A2S не ответил");
+        clock = 5_000;
+        await wait(40);
+        const before = a2s.calls.length;
+        await wait(60);
+        assert.ok(a2s.calls.length > before, "через 5 с режим всё ещё действует: срок не укоротился");
+    } finally {
+        monitor.stop();
+    }
+
+    clock = 0;
+    const shortOnly = createQuerier(ANSWER);
+    const second = watchMonitor(shortOnly, createQuerier(undefined), () => clock);
+
+    try {
+        second.syncServers([a2sServer(1, "#1")]);
+        second.start();
+        await wait(30);
+
+        second.watchClosely(1, 1_000, "A2S не ответил");
+        clock = 1_001;
+        await wait(40);
+        const afterExpiry = shortOnly.calls.length;
+        await wait(80);
+        assert.equal(shortOnly.calls.length, afterExpiry, "свой короткий срок истёк — обычный опрос");
+    } finally {
+        second.stop();
+    }
+});
+
 test("watchClosely по серверу, которого нет в опросе, ничего не делает", () => {
     const monitor = watchMonitor(createQuerier(ANSWER));
 
