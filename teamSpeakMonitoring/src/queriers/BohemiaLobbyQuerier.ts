@@ -1,4 +1,5 @@
 import {
+    LocalNetworkFailure,
     narrowQueryConfig,
     type BohemiaQueryConfig,
     type Querier,
@@ -7,6 +8,7 @@ import {
 } from "../monitoring/ServerQuery.js";
 import type {BiTokenSource} from "./BiTokenProvider.js";
 import {fetchJson} from "./fetchJson.js";
+import {localNetworkErrorCode} from "./localNetworkError.js";
 import type {Logger} from "pino";
 
 //Протокольные константы каталога Bohemia. Одинаковы для всех серверов, поэтому живут в env,
@@ -75,6 +77,12 @@ export class BohemiaLobbyQuerier implements Querier {
 
             return this.toQueryResult(response.body, bohemiaConfig);
         } catch (error) {
+            const localCode = localNetworkErrorCode(error);
+
+            if (localCode !== undefined) {
+                throw new LocalNetworkFailure(localCode, bohemiaConfig.hostAddress);
+            }
+
             this.logger.debug(`Bohemia query failed for ${bohemiaConfig.hostAddress}: ${error instanceof Error ? error.message : String(error)}`);
             return undefined;
         }

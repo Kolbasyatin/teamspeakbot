@@ -271,3 +271,15 @@ test("восстановленный offline стоит на пороге неу
 
     assert.deepEqual(events, ["online"]);
 });
+
+test("wouldGoOffline: только неудача на пороге и только у не лежащего сервера", () => {
+    const probe = createProbe();
+
+    assert.equal(probe.wouldGoOffline(), false);
+    failTimes(probe, MAX_FAILED_CHECKS - 1);
+    assert.equal(probe.wouldGoOffline(), true);
+    assert.equal(probe.wouldGoOffline(MAX_FAILED_CHECKS + 1), false, "порог из опроса учитывается");
+    failTimes(probe, 1);
+    assert.equal(probe.getSnapshot().status, "offline");
+    assert.equal(probe.wouldGoOffline(), false, "лежащему некуда падать");
+});

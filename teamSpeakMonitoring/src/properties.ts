@@ -112,6 +112,8 @@ export interface MonitorProperties {
     watchTimeoutMs: number;
     watchMaxFailedChecks: number;
     watchDurationMs: number;
+    networkCheckTimeoutMs: number;
+    networkCheckCacheMs: number;
 }
 
 const monitorConfig = convict<MonitorProperties>({
@@ -186,6 +188,22 @@ const monitorConfig = convict<MonitorProperties>({
         format: "nat",
         default: 420_000,
         env: "MONITOR_WATCH_DURATION_MS",
+    },
+    //Проверка связи у самого мониторинга (NetworkWatch): перед тем как объявить сервер offline,
+    //убеждаемся, что не пропала наша сеть. Контрольная точка — каталог Bohemia (BOHEMIA_LOBBY_URL):
+    //он не связан с игровыми хостами. Решение zalex 2026-11-29.
+    networkCheckTimeoutMs: {
+        doc: "Timeout of the own-connectivity check (HTTP to the Bohemia catalog)",
+        format: "nat",
+        default: 3_000,
+        env: "MONITOR_NETWORK_CHECK_TIMEOUT_MS",
+    },
+    //Без сети к порогу offline подходят все серверы почти разом: одного ответа хватает всем.
+    networkCheckCacheMs: {
+        doc: "How long a result of the own-connectivity check is trusted",
+        format: "nat",
+        default: 10_000,
+        env: "MONITOR_NETWORK_CHECK_CACHE_MS",
     },
 });
 

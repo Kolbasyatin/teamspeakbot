@@ -1,7 +1,8 @@
 import {ServerProbe, type RestoredProbeState, type ServerProbeSnapshot, type ServerStatus} from "./ServerProbe.js";
 import {EventEmitter} from "node:events";
 import type {ServerMonitorConfig} from "./MonitoredServer.js";
-import type {Querier, QuerierRegistry, ServerPollResult, ServerQueryConfig} from "./ServerQuery.js";
+import {sourceHost, type Querier, type QuerierRegistry, type ServerPollResult, type ServerQueryConfig} from "./ServerQuery.js";
+import type {NetworkWatch} from "./NetworkWatch.js";
 import {pollServerSources} from "./pollServerSources.js";
 import {SecondarySourceThrottle} from "./SecondarySourceThrottle.js";
 import {type ScheduledTask, Scheduler} from "./Scheduler.js";
@@ -46,6 +47,11 @@ export class ServerMonitor extends EventEmitter<ServerMonitorEvents> {
     //позже (подписались на новый сервер, правка конфига, forceSync), начинает с unknown —
     //сохранённое к тому времени уже не про сейчас.
     private readonly restoredStates = new Map<number, RestoredProbeState>();
+    //Сервер → когда началась текущая серия неудач. Свидетель связи засчитывается, только если
+    //ответил позже: успех до начала молчания ничего не говорит о сети сейчас.
+    private readonly failingSince = new Map<number, number>();
+    //Серверы, чьё падение сейчас не объявляется из-за потери связи у нас: строка в лог — одна на серию.
+    private readonly held = new Set<number>();
 
     public constructor(
         private readonly options: MonitorProperties,
@@ -55,6 +61,8 @@ export class ServerMonitor extends EventEmitter<ServerMonitorEvents> {
         private readonly queriers: QuerierRegistry,
         //Часы — только для срока режима ожидания; параметром ради тестов.
         private readonly now: () => number = Date.now,
+        //Связь у самого мониторинга. Без него неудача всегда засчитывается серверу — как до него.
+        private readonly network?: NetworkWatch,
     ) {
         super();
         this.scheduler = new Scheduler<ScheduledTask>(this.logger);
@@ -93,7 +101,64 @@ export class ServerMonitor extends EventEmitter<ServerMonitorEvents> {
             this.logger,
         );
 
-        probe.handleResult(result, plan.maxFailedChecks);
+        if (await this.isServerSide(probe, config, result, plan)) {
+            probe.handleResult(result, plan.maxFailedChecks);
+        }
+    }
+
+    //Засчитывать ли результат серверу. Успех — всегда (и он же свидетель связи для остальных).
+    //Неудачу проверяем, только когда от неё зависит вывод: она сделает сервер offline или запрос
+    //не ушёл с машины вовсе. Обычную неудачу до порога засчитываем без вопросов — она лишь
+    //учащает опрос и наружу не выходит.
+    private async isServerSide(
+        probe: ServerProbe,
+        config: ServerMonitorConfig,
+        result: ServerPollResult,
+        plan: PollPlan,
+    ): Promise<boolean> {
+        const host = sourceHost(config.primarySource.query);
+
+        if (result.alive) {
+            this.failingSince.delete(config.id);
+            this.held.delete(config.id);
+            this.network?.recordSuccess(host);
+
+            return true;
+        }
+
+        if (!this.failingSince.has(config.id)) {
+            this.failingSince.set(config.id, this.now());
+        }
+
+        if (!this.network || (result.localFailure === undefined && !probe.wouldGoOffline(plan.maxFailedChecks))) {
+            return true;
+        }
+
+        const reason = result.localFailure ?? "не ответил";
+        const networkUp = await this.network.isOurNetworkUp(host, this.failingSince.get(config.id)!, reason);
+
+        if (networkUp) {
+            this.held.delete(config.id);
+
+            if (probe.wouldGoOffline(plan.maxFailedChecks)) {
+                this.logger.info(
+                    {serverId: config.id, name: config.name, host, reason},
+                    "Сервер не отвечает, связь у мониторинга есть — засчитываем падение",
+                );
+            }
+
+            return true;
+        }
+
+        if (!this.held.has(config.id)) {
+            this.held.add(config.id);
+            this.logger.warn(
+                {serverId: config.id, name: config.name, host, reason, failedChecks: probe.getSnapshot().failedChecks},
+                "Сервер не отвечает, но связи нет у самого мониторинга — неудачу не засчитываем",
+            );
+        }
+
+        return false;
     }
 
     //Разовый опрос мимо расписания и probe: результат возвращается тому, кто спросил, событий
@@ -155,6 +220,7 @@ export class ServerMonitor extends EventEmitter<ServerMonitorEvents> {
         this.scheduler.sync(this.getScheduledTasks());
         this.secondaryThrottle.retain(servers);
         this.retainWatches(servers);
+        this.retainFailureStreaks();
         this.restoredStates.clear();
     }
 
@@ -199,6 +265,7 @@ export class ServerMonitor extends EventEmitter<ServerMonitorEvents> {
         this.scheduler.sync(this.getScheduledTasks());
         this.secondaryThrottle.retain(servers);
         this.retainWatches(servers);
+        this.retainFailureStreaks();
         this.restoredStates.clear();
     }
 
@@ -280,6 +347,18 @@ export class ServerMonitor extends EventEmitter<ServerMonitorEvents> {
 
     //Забыть режим серверов, которых больше нет в опросе: иначе вернувшийся под тем же id сервер
     //унаследовал бы чужое ожидание.
+    //Серия неудач принадлежит probe: у удалённого её нет, пересозданный начинает её заново.
+    private retainFailureStreaks(): void {
+        for (const serverId of this.failingSince.keys()) {
+            const probe = this.probes.get(serverId);
+
+            if (!probe || probe.getSnapshot().failedChecks === 0) {
+                this.failingSince.delete(serverId);
+                this.held.delete(serverId);
+            }
+        }
+    }
+
     private retainWatches(servers: readonly ServerMonitorConfig[]): void {
         const ids = new Set(servers.map(server => server.id));
 

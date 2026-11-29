@@ -109,6 +109,9 @@ teamSpeakMonitoring/         сам сервис
                              pollServerSources, результат возвращается вызывающему, событий нет
       ServerProbe.ts         состояние одного сервера; ServerProbeSnapshot, ServerStatus; RestoredProbeState —
                              с какого статуса начать после рестарта (итерация 22)
+      NetworkWatch.ts        есть ли связь у самого мониторинга (итерация 25): свидетели — другие хосты,
+                             ответившие позже, чем сервер замолчал; контрольная точка — каталог Bohemia
+                             (ReachabilityCheck). События lost/restored. Без связи offline не объявляется
       ServerStateMemory.ts   память статусов между рестартами: что сохранять (без unknown), что из
                              сохранённого восстанавливать (только свежее MONITOR_STATE_RESTORE_MAX_AGE_MS),
                              оценка простоя; здесь же контракт ServerStateStore
@@ -191,6 +194,9 @@ teamSpeakMonitoring/         сам сервис
       BiTokenProvider.ts     клиент к соседнему сервису arma-reforger-hz (GET /token): кэш до
                              expiresAt, один in-flight запрос на все серверы, invalidate по 401/403.
                              Пустой BOHEMIA_TOKEN_URL — источники bohemia молчат
+      localNetworkError.ts   коды ОС «запрос не ушёл с нашей машины» (ENETUNREACH и др.): по ним
+                             queriers бросают LocalNetworkFailure вместо «не ответил»
+      HttpReachabilityCheck.ts  контрольная точка связи: HEAD на URL, любой ответ — связь есть
       fetchJson.ts           общий fetch с таймаутом для REST и Bohemia
     teamspeak/             ← адаптер TeamSpeak
       TeamSpeakConnection.ts жизненный цикл одного query-соединения (SSH), lazy connect, close.
@@ -271,6 +277,7 @@ teamSpeakMonitoring/         сам сервис
       pagingKeyboard.ts      кнопки «◀ ▶» для постраничных списков
       fitMessage.ts          обрезка по границе строки под лимит сообщения Telegram (4096)
       ChatListMessage.ts     текст и кнопки /chats чистой функцией; имена экранируются и обрезаются
+      NetworkNoticeMessage.ts  сообщения root о потере и возврате связи у мониторинга (итерация 25)
       StartupNoticeMessage.ts  сообщение root о запуске: версия (APP_VERSION), простой, восстановлены
                              ли статусы, сколько памяти уведомлений (итерация 22)
       TeamSpeakCommands.ts   всё, что бот умеет про TeamSpeak: пока только /who; здесь же
@@ -407,6 +414,14 @@ teamSpeakMonitoring/         сам сервис
   Успех → `online`, `failedChecks = 0`. Неудача → `failedChecks++`, и только при достижении
   `maxFailedChecks` статус становится `offline`. Молчание второстепенного источника на статус
   не влияет вовсе — оно означает «поле неизвестно», а не «сервер лёг».
+- **Молчит сервер или наша сеть** (итерация 25). Querier, у которого запрос не ушёл с машины
+  (`ENETUNREACH` и подобные, `queriers/localNetworkError.ts`), бросает `LocalNetworkFailure`;
+  `pollServerSources` отдаёт это признаком `localFailure`. Прежде чем засчитать неудачу, которая
+  сделает сервер `offline`, или такую локальную неудачу, монитор спрашивает `NetworkWatch`:
+  ответил ли другой хост позже, чем этот замолчал, и если нет — доступен ли каталог Bohemia.
+  Связи нет — неудача не засчитывается (сервер стоит на пороге−1), root получает сообщение, в лог
+  идёт warn. Первый ответ любого хоста возвращает связь. Обычная неудача до порога засчитывается
+  без проверки: наружу она не выходит.
 - **Опрос источников за тик** (`pollServerSources`). Все источники сервера стартуют одновременно,
   у каждого свой `timeout` внутри `query_config`. Дальше ждём только главного; как только он
   ответил, второстепенным даётся `MONITOR_SECONDARY_GRACE_MS` — кто не успел, в слиянии этого тика
@@ -591,6 +606,8 @@ teamSpeakMonitoring/         сам сервис
 | `BOHEMIA_LOBBY_URL` | `…/lobby/rooms/search` | эндпоинт каталога Bohemia |
 | `BOHEMIA_USER_AGENT` / `BOHEMIA_CLIENT_VERSION` | `Arma Reforger/1.8.0.10 (Client; Windows)` / `1.8.0` | протокольные константы игрового клиента, **меняются с патчами игры** |
 | `BOHEMIA_PLATFORM_ID` / `BOHEMIA_GAME_CLIENT_TYPE` | `ReforgerSteam` / `PLATFORM_PC` | поля тела запроса rooms/search |
+| `MONITOR_NETWORK_CHECK_TIMEOUT_MS` | `3000` | таймаут проверки связи у самого мониторинга (HEAD на `BOHEMIA_LOBBY_URL`, итерация 25). Пустой `BOHEMIA_LOBBY_URL` — проверяем только по другим хостам |
+| `MONITOR_NETWORK_CHECK_CACHE_MS` | `10000` | сколько верить ответу этой проверки; без сети к порогу подходят все серверы разом |
 | `MONITOR_STATE_SYNC_INTERVAL_MS` | `60000` | период повторной публикации текущего состояния; он же — как часто подтверждается сохранённый статус |
 | `MONITOR_STATE_RESTORE_MAX_AGE_MS` | `600000` | сохранённые статусы старше этого при старте не восстанавливаются (итерация 22) |
 | `TELEGRAM_STARTUP_NOTICE` | `true` | сообщение root о каждом запуске: версия, простой, восстановлены ли статусы. В деве удобно выключить в `.env.dev.local` |

@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import type {Logger} from "pino";
 import {ServerMonitor} from "./ServerMonitor.js";
 import type {ServerMonitorConfig, ServerQuerySource} from "./MonitoredServer.js";
-import type {Querier, QuerierRegistry, ServerQueryConfig, ServerQueryResult} from "./ServerQuery.js";
+import {LocalNetworkFailure, type Querier, type QuerierRegistry, type ServerQueryConfig, type ServerQueryResult} from "./ServerQuery.js";
+import {NetworkWatch} from "./NetworkWatch.js";
 import type {MonitorProperties} from "../properties.js";
 import type {ServerProbeSnapshot} from "./ServerProbe.js";
 
@@ -23,6 +24,8 @@ const monitorProperties: MonitorProperties = {
     watchTimeoutMs: 300,
     watchMaxFailedChecks: 2,
     watchDurationMs: 10_000,
+    networkCheckTimeoutMs: 1_000,
+    networkCheckCacheMs: 10_000,
 };
 
 //Сервер с единственным источником: пока опрашивается только главный, остальным тестам монитора
@@ -433,4 +436,103 @@ test("восстановленный статус берёт probe своего 
     //Пересозданный probe (forceSync, правка конфига) тоже начинает с unknown.
     monitor.forceSync([a2sServer(1, "Restored")]);
     assert.deepEqual(statuses(), {1: "unknown"});
+});
+
+
+//Связь у самого мониторинга (NetworkWatch). Опрос частый, порог — три неудачи.
+function networkMonitor(a2s: Querier, reachable: {value: boolean}): {monitor: ServerMonitor; network: NetworkWatch} {
+    const network = new NetworkWatch(
+        {target: "catalog", isReachable: async () => reachable.value},
+        {checkCacheMs: 0},
+        silentLogger,
+    );
+    const monitor = new ServerMonitor(
+        {...monitorProperties, pollIntervalMs: 5, suspiciousPollIntervalMs: 5},
+        silentLogger,
+        {a2s, rest: createQuerier(undefined), bohemia: createQuerier(undefined)},
+        Date.now,
+        network,
+    );
+
+    return {monitor, network};
+}
+
+function a2sServerOn(id: number, host: string): ServerMonitorConfig {
+    return singleSourceServer(id, `#${id}`, `${host}:2001`, {type: "a2s", host, port: 17771, timeout: 1000});
+}
+
+async function runFor(monitor: ServerMonitor, servers: ServerMonitorConfig[], ms: number): Promise<void> {
+    try {
+        monitor.syncServers(servers);
+        monitor.start();
+        await wait(ms);
+    } finally {
+        monitor.stop();
+    }
+}
+
+test("сервер молчит, связи у нас нет — offline не объявляется, неудачи стоят под порогом", async () => {
+    const offline: ServerProbeSnapshot[] = [];
+    const lost: unknown[] = [];
+    const {monitor, network} = networkMonitor(createQuerier(undefined), {value: false});
+    monitor.on("serverOffline", snapshot => offline.push(snapshot));
+    network.on("lost", event => lost.push(event));
+
+    await runFor(monitor, [a2sServerOn(1, "10.0.0.1")], 80);
+
+    assert.equal(offline.length, 0);
+    assert.equal(monitor.getSnapshot()[0]?.failedChecks, 2, "порог 3, засчитаны только две");
+    assert.equal(lost.length, 1);
+});
+
+test("сервер молчит, контрольная точка отвечает — offline как обычно", async () => {
+    const offline: ServerProbeSnapshot[] = [];
+    const {monitor} = networkMonitor(createQuerier(undefined), {value: true});
+    monitor.on("serverOffline", snapshot => offline.push(snapshot));
+
+    await runFor(monitor, [a2sServerOn(1, "10.0.0.1")], 80);
+
+    assert.equal(offline.length, 1);
+});
+
+test("контрольная точка молчит, но другой хост отвечает — offline: сеть у нас есть", async () => {
+    const offline: ServerProbeSnapshot[] = [];
+    const a2s: Querier = {
+        async query(config) {
+            return config.type === "a2s" && config.host === "10.0.0.2" ? {players: 1} : undefined;
+        },
+    };
+    const {monitor} = networkMonitor(a2s, {value: false});
+    monitor.on("serverOffline", snapshot => offline.push(snapshot));
+
+    await runFor(monitor, [a2sServerOn(1, "10.0.0.1"), a2sServerOn(2, "10.0.0.2")], 80);
+
+    assert.deepEqual(offline.map(snapshot => snapshot.config.id), [1]);
+});
+
+test("запрос не ушёл с машины и связи нет — неудача не засчитывается вовсе", async () => {
+    const a2s: Querier = {
+        async query() {
+            throw new LocalNetworkFailure("ENETUNREACH", "10.0.0.1:17771");
+        },
+    };
+    const {monitor} = networkMonitor(a2s, {value: false});
+
+    await runFor(monitor, [a2sServerOn(1, "10.0.0.1")], 50);
+
+    assert.equal(monitor.getSnapshot()[0]?.failedChecks, 0);
+    assert.equal(monitor.getSnapshot()[0]?.status, "unknown");
+});
+
+test("запрос не ушёл с машины, но связь есть — неудача засчитывается серверу", async () => {
+    const a2s: Querier = {
+        async query() {
+            throw new LocalNetworkFailure("ENETUNREACH", "10.0.0.1:17771");
+        },
+    };
+    const {monitor} = networkMonitor(a2s, {value: true});
+
+    await runFor(monitor, [a2sServerOn(1, "10.0.0.1")], 80);
+
+    assert.equal(monitor.getSnapshot()[0]?.status, "offline");
 });

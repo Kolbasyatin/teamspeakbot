@@ -50,7 +50,7 @@ function shortVersion(version: string): string {
     return /^[0-9a-f]{40}$/.test(version) ? version.slice(0, 7) : version;
 }
 
-function formatDuration(ms: number): string {
+export function formatDuration(ms: number): string {
     const seconds = Math.max(0, Math.round(ms / 1000));
 
     if (seconds < 90) {

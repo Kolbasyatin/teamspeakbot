@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import type {Logger} from "pino";
 import {pollServerSources, type SourceQueryRunner} from "./pollServerSources.js";
 import type {ServerMonitorConfig, ServerQuerySource} from "./MonitoredServer.js";
-import type {ServerQueryResult} from "./ServerQuery.js";
+import {LocalNetworkFailure, type ServerQueryResult} from "./ServerQuery.js";
 
 //Тесты про время. Значения задержек подобраны с большим запасом друг относительно друга,
 //чтобы результат не зависел от точности таймеров: проверяются исходы, а не миллисекунды.
@@ -251,4 +251,34 @@ test("отказ главного источника пробрасываетс�
         ),
         /Unsupported query type/,
     );
+});
+
+test("запрос главного не ушёл с машины — отдельный признак, а не исключение наружу", async () => {
+    const result = await pollServerSources(
+        config(source(1, 0), source(2, 1)),
+        runner({
+            1: async () => { throw new LocalNetworkFailure("ENETUNREACH", "127.0.0.1:17771"); },
+            2: async () => ({queueSize: 3}),
+        }),
+        50,
+        createLogger(),
+    );
+
+    assert.deepEqual(result, {alive: false, info: {}, localFailure: "ENETUNREACH"});
+});
+
+test("отказ у нас на второстепенном — молча, без warn: про связь скажет NetworkWatch", async () => {
+    const logger = createLogger();
+    const result = await pollServerSources(
+        config(source(1, 0), source(2, 1)),
+        runner({
+            1: async () => ({players: 5}),
+            2: async () => { throw new LocalNetworkFailure("ENETUNREACH", "bohemia"); },
+        }),
+        50,
+        logger,
+    );
+
+    assert.deepEqual(result, {alive: true, info: {players: 5}});
+    assert.equal(logger.warnings.length, 0);
 });

@@ -75,6 +75,12 @@ export class ServerProbe extends EventEmitter<ServerProbeEvents> {
         this.commitChanges(previousStatus);
     }
 
+    //Сделает ли ещё одна неудача сервер offline. Монитор спрашивает перед тем, как её засчитать:
+    //на этом шаге нужна уверенность, что молчит сервер, а не наша сеть (NetworkWatch).
+    public wouldGoOffline(maxFailedChecks: number = this.maxFailedChecks): boolean {
+        return this.status !== 'offline' && this.failedChecks + 1 >= maxFailedChecks;
+    }
+
     public getSnapshot(): ServerProbeSnapshot {
         return {
             config: this.serverData,

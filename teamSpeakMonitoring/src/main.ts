@@ -3,6 +3,9 @@ import {ServerMonitor} from "./monitoring/ServerMonitor.js";
 import {A2sQuerier} from "./queriers/A2sQuerier.js";
 import {RestQuerier} from "./queriers/RestQuerier.js";
 import {BohemiaLobbyQuerier} from "./queriers/BohemiaLobbyQuerier.js";
+import {HttpReachabilityCheck} from "./queriers/HttpReachabilityCheck.js";
+import {NetworkWatch} from "./monitoring/NetworkWatch.js";
+import {renderNetworkLost, renderNetworkRestored} from "./telegram/NetworkNoticeMessage.js";
 import {BiTokenProvider} from "./queriers/BiTokenProvider.js";
 import {log} from "./logger.js";
 import {AdminServer} from "./admin/AdminServer.js";
@@ -137,11 +140,21 @@ async function main(): Promise<any> {
         timeoutMs: bohemiaProperties.tokenTimeoutMs,
         refreshLeadMs: bohemiaProperties.tokenRefreshLeadMs,
     }, log);
+    //Связь у самого мониторинга: прежде чем объявить сервер offline, убедиться, что сеть пропала
+    //не у нас. Контрольная точка — каталог Bohemia: с игровыми хостами он не связан.
+    //Пустой BOHEMIA_LOBBY_URL — проверять не по чему, остаются только свидетели-хосты.
+    const networkWatch = new NetworkWatch(
+        bohemiaProperties.lobbyUrl
+            ? new HttpReachabilityCheck(bohemiaProperties.lobbyUrl, monitorProperties.networkCheckTimeoutMs)
+            : undefined,
+        {checkCacheMs: monitorProperties.networkCheckCacheMs},
+        log,
+    );
     const monitor: ServerMonitor = new ServerMonitor(monitorProperties, log, {
         a2s: new A2sQuerier(log),
         rest: new RestQuerier(log),
         bohemia: new BohemiaLobbyQuerier(bohemiaProperties, biTokens, log),
-    });
+    }, Date.now, networkWatch);
     //Одно query-подключение к TeamSpeak на процесс: его делят нотифаер и команды бота.
     const teamSpeakConnection = new TeamSpeakConnection(properties, log, teamSpeakQueryProperties.timeoutMs);
     const teamSpeakClient = new TeamSpeakClient(teamSpeakConnection);
@@ -520,6 +533,30 @@ async function main(): Promise<any> {
             type: "serverOffline",
             snapshot,
         });
+    });
+
+    //Потеря связи у самого мониторинга — root, не подписчикам: статусы на это время заморожены.
+    const tellRoot = (text: string): void => {
+        const sender = telegramBot?.sender;
+
+        for (const chatId of sender ? tgProperties.rootChatIds : []) {
+            void sender!.send(chatId, text).catch(error => {
+                log.warn({error, chatId}, "Не удалось сообщить root о связи мониторинга");
+            });
+        }
+    };
+
+    networkWatch.on("lost", event => {
+        log.warn({reason: event.reason}, "У мониторинга нет связи — падения серверов не объявляются");
+        tellRoot(renderNetworkLost(event));
+    });
+
+    networkWatch.on("restored", event => {
+        log.info(
+            {lostAt: event.lostAt.toISOString(), downMs: event.at.getTime() - event.lostAt.getTime()},
+            "Связь у мониторинга восстановлена",
+        );
+        tellRoot(renderNetworkRestored(event));
     });
 
     // Admin endpoints обновляют runtime-список серверов в мониторе.

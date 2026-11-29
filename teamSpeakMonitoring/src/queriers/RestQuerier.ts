@@ -1,4 +1,5 @@
 import {
+    LocalNetworkFailure,
     narrowQueryConfig,
     SERVER_QUERY_FIELDS,
     type Querier,
@@ -10,6 +11,7 @@ import {
     type ServerQueryResult,
 } from "../monitoring/ServerQuery.js";
 import {fetchJson} from "./fetchJson.js";
+import {localNetworkErrorCode} from "./localNetworkError.js";
 import type {Logger} from "pino";
 
 export class RestQuerier implements Querier {
@@ -28,6 +30,12 @@ export class RestQuerier implements Querier {
 
             return this.toQueryResult(response.body, restConfig);
         } catch (error) {
+            const localCode = localNetworkErrorCode(error);
+
+            if (localCode !== undefined) {
+                throw new LocalNetworkFailure(localCode, restConfig.url);
+            }
+
             this.logger.debug(`REST query failed for ${restConfig.url}: ${error instanceof Error ? error.message : String(error)}`);
             return undefined;
         }

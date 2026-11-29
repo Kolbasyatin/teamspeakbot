@@ -116,9 +116,47 @@ export function unknownQueryFields(fields: QueryFieldMap): string[] {
 //  info  — что удалось узнать, слияние ответов всех ответивших источников.
 //Смысл разделения: отказ второстепенного источника обедняет info, но alive не трогает —
 //сервер жив, просто длина очереди в этот раз неизвестна.
+//localFailure — главный промолчал не потому, что сервер не ответил, а потому, что запрос не ушёл
+//с нашей машины (код ошибки ОС, например ENETUNREACH). Такая неудача ничего не говорит о сервере,
+//и монитор прежде, чем её засчитать, проверяет связь у себя (NetworkWatch).
 export interface ServerPollResult {
     alive: boolean;
     info: ServerQueryResult;
+    localFailure?: string;
+}
+
+//Querier бросает это вместо «не ответил», когда запрос не покинул процесс: нет маршрута, нет
+//адреса, ОС отказала в отправке. Отличать нужно потому, что для монитора это противоположные
+//факты: молчание — довод «сервер лёг», а отказ у нас — довод только про нас самих.
+//Код ОС — строкой, без типов node: домен про errno не знает, он только передаёт его в лог.
+export class LocalNetworkFailure extends Error {
+    constructor(public readonly code: string, target: string) {
+        super(`Запрос к ${target} не ушёл с нашей машины: ${code}`);
+        this.name = "LocalNetworkFailure";
+    }
+}
+
+//Куда на самом деле уходит запрос источника — для свидетелей связи (NetworkWatch): ответ одного
+//хоста доказывает, что сеть у нас есть, но только для ДРУГИХ хостов. Несколько наших серверов
+//живут на одном IP, и падение машины целиком не должно выглядеть как «у нас нет сети».
+//Bohemia-источник ходит не на игровой хост, а в каталог — у всех таких один адресат.
+export function sourceHost(config: ServerQueryConfig): string {
+    switch (config.type) {
+        case "a2s":
+            return config.host;
+        case "rest":
+            return hostnameOf(config.url);
+        case "bohemia":
+            return "bohemia-catalog";
+    }
+}
+
+function hostnameOf(url: string): string {
+    try {
+        return new URL(url).hostname;
+    } catch {
+        return url;
+    }
 }
 
 //Монитор не знает, по какому протоколу опрашивается сервер: он выбирает реализацию

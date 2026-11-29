@@ -1,5 +1,5 @@
 import type {ServerMonitorConfig, ServerQuerySource} from "./MonitoredServer.js";
-import type {ServerPollResult, ServerQueryResult} from "./ServerQuery.js";
+import {LocalNetworkFailure, type ServerPollResult, type ServerQueryResult} from "./ServerQuery.js";
 import {mergeQueryResults} from "./mergeQueryResults.js";
 import type {Logger} from "pino";
 
@@ -40,7 +40,19 @@ export async function pollServerSources(
         secondaries.map(source => [source.id, runQuietly(run, source, config, logger)]),
     );
 
-    const primaryResult = await primaryQuery;
+    const primaryResult = await primaryQuery.catch((error: unknown) => {
+        //Отказ у нас, а не молчание сервера: отдаётся отдельным признаком, решать будет монитор.
+        //Любое другое исключение главного — по-прежнему наружу (неизвестный query_type и т. п.).
+        if (error instanceof LocalNetworkFailure) {
+            return error;
+        }
+
+        throw error;
+    });
+
+    if (primaryResult instanceof LocalNetworkFailure) {
+        return {alive: false, info: {}, localFailure: primaryResult.code};
+    }
 
     if (!primaryResult) {
         return {alive: false, info: {}};
@@ -72,6 +84,14 @@ function runQuietly(
     logger: Logger,
 ): Promise<ServerQueryResult | undefined> {
     return run(source).catch((error: unknown) => {
+        //Без сети у нас этим кончается каждый тик каждого сервера; про саму потерю связи
+        //скажет NetworkWatch один раз, а здесь это только шум.
+        if (error instanceof LocalNetworkFailure) {
+            logger.debug({serverId: config.id, sourceId: source.id}, error.message);
+
+            return undefined;
+        }
+
         logger.warn(
             {error, serverId: config.id, name: config.name, sourceId: source.id},
             "Второстепенный источник опроса отказал — его данные в этот тик не участвуют",
