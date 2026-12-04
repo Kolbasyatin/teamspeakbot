@@ -6,6 +6,7 @@ import {BohemiaLobbyQuerier} from "./queriers/BohemiaLobbyQuerier.js";
 import {HttpReachabilityCheck} from "./queriers/HttpReachabilityCheck.js";
 import {NetworkWatch} from "./monitoring/NetworkWatch.js";
 import {renderNetworkLost, renderNetworkRestored} from "./telegram/NetworkNoticeMessage.js";
+import {sendToSubscriber} from "./telegram/subscriberDelivery.js";
 import {BiTokenProvider} from "./queriers/BiTokenProvider.js";
 import {log} from "./logger.js";
 import {AdminServer} from "./admin/AdminServer.js";
@@ -422,6 +423,12 @@ async function main(): Promise<any> {
         //Отправка принадлежит боту, но start() ей не нужен: sendMessage — обычный HTTP-запрос,
         //long polling нужен только входящим командам (см. TelegramBot).
         const telegramSender = telegramBot.sender;
+        //Подписчик, заблокировавший бота, отмечается и выпадает из рассылки (итерация 27).
+        const notifySubscriber = sendToSubscriber(
+            (chatId, text) => telegramSender.send(chatId, text),
+            subscriptionRepository,
+            log,
+        );
 
         //Событие про сервер — одно, адресатов у него столько, сколько подписчиков.
         //Рассылка стоит СНАРУЖИ дедупликации, а не внутри: у каждого чата своя память доставок,
@@ -440,7 +447,7 @@ async function main(): Promise<any> {
             chatId => new ChangesOnlyNotifier(
                 //Привязка адресата — здесь, в composition root: нотифаеру по-прежнему нужна одна
                 //операция «отправить текст», и про chatId он не знает.
-                new TelegramStatusNotifier({send: text => telegramSender.send(chatId, text)}),
+                new TelegramStatusNotifier({send: text => notifySubscriber(chatId, text)}),
                 //Предмет — id сервера строкой: так его ждёт StatusDeliveryJournal.
                 event => String(event.snapshot.config.id),
                 event => event.type,
@@ -453,14 +460,14 @@ async function main(): Promise<any> {
         subscriptions.push(subscribe("serverOffline", "telegram", telegramStatusNotifier));
 
         //Отдельный тип подписки: следить за сервером и хотеть знать про каждый конец раунда —
-        //разные вещи. Дедупликацией не оборачивается: наблюдатель сигналит один раз на эпизод,
-        //а повтор упавшей доставки через минуту говорил бы «скоро освободится» тогда,
-        //когда уже освободилось.
+        //разные вещи. Дедупликацией не оборачивается: наблюдатель сигналит один раз на перезапуск,
+        //а повтор упавшей доставки через минуту говорил бы «места освободились» тогда,
+        //когда сервер уже заполнился.
         subscriptions.push(subscribe("roundFinish", "telegram", new PerSubscriberNotifier<"roundFinish">(
             subscriptionRepository,
             "roundFinish",
             event => event.snapshot.config.id,
-            chatId => new RoundFinishNotifier({send: text => telegramSender.send(chatId, text)}),
+            chatId => new RoundFinishNotifier({send: text => notifySubscriber(chatId, text)}),
         )));
     }
 

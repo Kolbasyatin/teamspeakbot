@@ -53,6 +53,15 @@ export class SubscriptionRepository {
         );
     }
 
+    //Чат недоступен насовсем (403 и подобные). Отметка та же, что ставит рассылка (итерация 24);
+    //время первой блокировки не перезаписывается.
+    public async markChatBlocked(chatId: number): Promise<void> {
+        await this.pool.query(
+            "UPDATE telegram_chats SET blocked_at = COALESCE(blocked_at, current_timestamp()) WHERE chat_id = ?",
+            [chatId],
+        );
+    }
+
     public async findChat(chatId: number): Promise<TelegramChat | undefined> {
         const rows = await this.pool.query<ChatRow[]>(
             `
@@ -199,7 +208,9 @@ export class SubscriptionRepository {
 
     //«Кто подписан на этот сервер ВОТ НА ЭТОТ тип уведомления» — обратная сторона той же связи,
     //нужна рассылке. Тип обязателен: без него рассылка о конце раунда уходила бы и тем,
-    //кто просил только про падения.
+    //кто просил только про падения. Заблокировавшие бота не выбираются (итерация 27): иначе
+    //повторная отправка статусов стучалась бы к ним раз в минуту без конца. Подписка при этом
+    //остаётся — напишет боту снова, saveChat снимет отметку, и уведомления пойдут.
     public async findSubscriberChatIds(
         serverId: number,
         kind: SubscriptionEventKind,
@@ -210,7 +221,9 @@ export class SubscriptionRepository {
                 FROM server_subscriptions subscription
                          JOIN server_subscription_events event
                               ON event.subscription_id = subscription.id AND event.event_kind = ?
+                         JOIN telegram_chats chat ON chat.chat_id = subscription.chat_id
                 WHERE subscription.server_id = ?
+                  AND chat.blocked_at IS NULL
                 ORDER BY subscription.chat_id
             `,
             [kind, serverId],

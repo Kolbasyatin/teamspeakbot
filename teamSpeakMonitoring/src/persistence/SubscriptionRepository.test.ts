@@ -192,6 +192,22 @@ test("рассылка спрашивает подписчиков по типу
     assert.deepEqual(await repository.findSubscriberChatIds(serverId, "roundFinish"), [100]);
 });
 
+test("заблокировавший бота чат не получает уведомлений, пока не напишет снова", async () => {
+    const serverId = await insertServer("Server");
+    await insertTelegramChatFixture(pool, {chatId: 100});
+    await insertTelegramChatFixture(pool, {chatId: 200});
+    await repository.subscribe(100, serverId);
+    await repository.subscribe(200, serverId);
+
+    await repository.markChatBlocked(200);
+
+    assert.deepEqual(await repository.findSubscriberChatIds(serverId, "availability"), [100]);
+
+    await repository.saveChat({chatId: 200, type: "private", title: undefined});
+
+    assert.deepEqual(await repository.findSubscriberChatIds(serverId, "availability"), [100, 200]);
+});
+
 test("выключенный тип включается обратно", async () => {
     const serverId = await insertServer("Server");
     await insertTelegramChatFixture(pool, {chatId: 100});

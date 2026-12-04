@@ -77,6 +77,7 @@ export class ServerMonitor extends EventEmitter<ServerMonitorEvents> {
     }
 
     public start(): void {
+        this.network?.on("restored", this.forgetOutageFailures);
         this.scheduler.sync(this.getScheduledTasks());
         this.scheduler.start();
     }
@@ -273,11 +274,26 @@ export class ServerMonitor extends EventEmitter<ServerMonitorEvents> {
 
     public stop(): void {
         this.scheduler.stop();
+        this.network?.off("restored", this.forgetOutageFailures);
     }
 
     public getSnapshot(): ServerProbeSnapshot[] {
         return [...this.probes.values()].map(probe => probe.getSnapshot());
     }
+
+    //Связь у нас вернулась: серии неудач, начатые без неё, начинаются заново. Без сети серверы стоят
+    //на пороге−1, и раньше первый же промах после возврата (одна потерянная датаграмма) сразу давал
+    //offline: свидетель связи уже был, а серия — целиком из времени, когда сети не было (04.12 10:55,
+    //ложные «упал/поднялся» у Planeset). Сервер, который и правда лежит, станет offline после полной
+    //новой серии — на порог неудач позже.
+    private readonly forgetOutageFailures = (): void => {
+        for (const serverId of this.failingSince.keys()) {
+            this.probes.get(serverId)?.forgetFailures();
+        }
+
+        this.failingSince.clear();
+        this.held.clear();
+    };
 
     private readonly handleProbeOnline = (event: ServerProbeSnapshot): void => {
         //Вернулся после падения — простой пойман, ждать больше нечего: обычный режим.

@@ -578,3 +578,75 @@ test("запрос не ушёл с машины, но связь есть — �
 
     assert.equal(monitor.getSnapshot()[0]?.status, "offline");
 });
+
+test("04.12 10:55: связь вернулась — неудачи, накопленные без сети, не делают сервер offline", async () => {
+    //Без сети серверы стоят на пороге−1. Раньше после возврата связи первый же промах
+    //(одна потерянная датаграмма) засчитывался как падение: ложные «упал» и «поднялся» подписчикам.
+    const offline: ServerProbeSnapshot[] = [];
+    const restored: unknown[] = [];
+    let networkDown = true;
+    let witnessAnswered = false;
+    let missesAfterRestore = 0;
+    const a2s: Querier = {
+        async query(config) {
+            if (networkDown || config.type !== "a2s") {
+                return undefined;
+            }
+
+            if (config.host === "10.0.0.2") {
+                witnessAnswered = true;
+                return {players: 1};
+            }
+
+            //Первый хост после возврата связи промахивается ещё дважды — меньше порога.
+            if (!witnessAnswered || missesAfterRestore < 2) {
+                missesAfterRestore += witnessAnswered ? 1 : 0;
+                return undefined;
+            }
+
+            return {players: 1};
+        },
+    };
+    const {monitor, network} = networkMonitor(a2s, {value: false});
+    monitor.on("serverOffline", snapshot => offline.push(snapshot));
+    network.on("restored", event => restored.push(event));
+
+    try {
+        monitor.syncServers([a2sServerOn(1, "10.0.0.1"), a2sServerOn(2, "10.0.0.2")]);
+        monitor.start();
+        await wait(60);
+        networkDown = false;
+        await wait(80);
+    } finally {
+        monitor.stop();
+    }
+
+    assert.equal(restored.length, 1);
+    assert.equal(missesAfterRestore, 2);
+    assert.deepEqual(offline, []);
+    assert.deepEqual(monitor.getSnapshot().map(snapshot => snapshot.status), ["online", "online"]);
+});
+
+test("связь вернулась, а сервер так и молчит — offline после полной новой серии", async () => {
+    const offline: ServerProbeSnapshot[] = [];
+    let networkDown = true;
+    const a2s: Querier = {
+        async query(config) {
+            return !networkDown && config.type === "a2s" && config.host === "10.0.0.2" ? {players: 1} : undefined;
+        },
+    };
+    const {monitor} = networkMonitor(a2s, {value: false});
+    monitor.on("serverOffline", snapshot => offline.push(snapshot));
+
+    try {
+        monitor.syncServers([a2sServerOn(1, "10.0.0.1"), a2sServerOn(2, "10.0.0.2")]);
+        monitor.start();
+        await wait(60);
+        networkDown = false;
+        await wait(80);
+    } finally {
+        monitor.stop();
+    }
+
+    assert.deepEqual(offline.map(snapshot => snapshot.config.id), [1]);
+});

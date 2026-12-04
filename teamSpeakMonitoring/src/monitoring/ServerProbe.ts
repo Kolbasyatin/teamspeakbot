@@ -81,6 +81,15 @@ export class ServerProbe extends EventEmitter<ServerProbeEvents> {
         return this.status !== 'offline' && this.failedChecks + 1 >= maxFailedChecks;
     }
 
+    //Забыть серию неудач, не меняя статуса. Монитор зовёт после возврата связи у самого мониторинга:
+    //неудачи, накопленные без сети, о сервере ничего не говорят. Offline остаётся offline —
+    //его снимет только ответ сервера.
+    public forgetFailures(): void {
+        if (this.status !== 'offline') {
+            this.failedChecks = 0;
+        }
+    }
+
     public getSnapshot(): ServerProbeSnapshot {
         return {
             config: this.serverData,

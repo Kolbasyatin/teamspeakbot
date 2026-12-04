@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import type {Logger} from "pino";
 import type {TeamSpeak} from "ts3-nodejs-library";
 import type {TeamSpeakProperties} from "../properties.js";
-import {TeamSpeakConnection, TeamSpeakTimeoutError} from "./TeamSpeakConnection.js";
+import {EventEmitter} from "node:events";
+import {guardErrors, TeamSpeakConnection, TeamSpeakTimeoutError} from "./TeamSpeakConnection.js";
 
 const silentLogger = {debug: () => {}, info: () => {}, warn: () => {}, error: () => {}} as unknown as Logger;
 const properties = {} as TeamSpeakProperties;
@@ -85,4 +86,16 @@ test("повисшее подключение тоже упирается в т�
     const connection = new TeamSpeakConnection(properties, silentLogger, 50, "1", () => never());
 
     await assert.rejects(connection.run("clientList", async () => undefined), TeamSpeakTimeoutError);
+});
+
+test("ошибка сокета на соединении не роняет процесс, а пишется в лог", () => {
+    //2026-12-04: «Connection lost before handshake» при переподключении — необработанный error убил бота.
+    const teamSpeak = new EventEmitter();
+    const warnings: unknown[] = [];
+    const logger = {...silentLogger, warn: (context: unknown) => warnings.push(context)} as unknown as Logger;
+
+    guardErrors(teamSpeak as unknown as TeamSpeak, logger);
+
+    assert.doesNotThrow(() => teamSpeak.emit("error", new Error("Connection lost before handshake")));
+    assert.equal(warnings.length, 1);
 });

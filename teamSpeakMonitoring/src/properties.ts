@@ -367,6 +367,8 @@ export interface RoundFinishProperties {
     emptyPlayers: number;
     //Сколько держать частый опрос после первой неудачи на полном сервере (итерация 26).
     silenceWatchMs: number;
+    //Сколько может длиться простой, чтобы возврат пустым ещё считался перезапуском после раунда (итерация 27).
+    restartMaxDowntimeMs: number;
 }
 
 const roundFinishConfig = convict<RoundFinishProperties>({
@@ -402,6 +404,14 @@ const roundFinishConfig = convict<RoundFinishProperties>({
         format: "nat",
         default: 60_000,
         env: "ROUND_FINISH_SILENCE_WATCH_MS",
+    },
+    //Перезапуск после раунда — 20–45 с простоя. Пять минут с запасом; дольше — авария или
+    //обслуживание, и «раунд закончен, было N» про это врал бы.
+    restartMaxDowntimeMs: {
+        doc: "Longest downtime after which returning empty still counts as a round restart",
+        format: "nat",
+        default: 300_000,
+        env: "ROUND_FINISH_RESTART_MAX_DOWNTIME_MS",
     },
 });
 

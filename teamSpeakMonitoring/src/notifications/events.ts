@@ -15,21 +15,18 @@ import type {ServerProbeSnapshot} from "../monitoring/ServerProbe.js";
 //
 //Обоим событиям достаются сырые снапшоты, а не готовый вид: что из них показать — дело
 //потребителя, и у описания канала, журнала и будущего HTTP-эндпоинта ответы разные.
-//roundFinish — «раунд заканчивается»: либо игроки начали расходиться и до перезапуска около
-//полутора минут (прогноз, сервер жив и online), либо перезапуск полного сервера уже подтвердился
-//(с 1.9.0.42 — основной случай). Отдельно от статусов: смысл для подписчика другой — «места сейчас
-//освободятся», а не «сервер упал». Кто и по какому правилу его публикует — RoundFinishWatcher.
-//playersBefore нужен тексту: «было 127, стало 92» объясняет, почему мы это говорим.
-//reason — по какому признаку замечен конец раунда (итерация 26). «drop» — игроки расходятся, перезапуск
-//впереди. «restart» — перезапуск уже идёт: после 1.9.0.42 игроки досиживают до него, и спада нет.
-export type RoundFinishReason = "drop" | "restart";
-
+//roundFinish — «раунд закончен»: перезапуск полного сервера подтвердился (ушёл в offline или вернулся
+//пустым). Отдельно от статусов: смысл для подписчика другой — «места сейчас освободятся», а не
+//«сервер упал». Кто и по какому правилу его публикует — RoundFinishWatcher.
+//Прогноза «похоже, заканчивается» по спаду игроков больше нет (итерация 27): с 1.9.0.42 спад, если
+//он есть, лишь на секунды опережает перезапуск, и прогноз приходил вместе с «упал», уже устаревшим.
+//playersBefore нужен тексту: сколько было до перезапуска.
 export type NotificationEvent =
     | { type: "serverStateUpdated"; snapshots: ServerProbeSnapshot[] }
     | { type: "serverStateRepublished"; snapshots: ServerProbeSnapshot[] }
     | { type: "serverOnline"; snapshot: ServerProbeSnapshot }
     | { type: "serverOffline"; snapshot: ServerProbeSnapshot }
-    | { type: "roundFinish"; snapshot: ServerProbeSnapshot; playersBefore: number; reason: RoundFinishReason };
+    | { type: "roundFinish"; snapshot: ServerProbeSnapshot; playersBefore: number };
 
 export type NotificationEventType = NotificationEvent["type"];
 

@@ -11,6 +11,25 @@ export class TeamSpeakTimeoutError extends Error {
     }
 }
 
+//Обработчик error на соединении — обязательный. Без него ошибка сокета роняет процесс:
+//необработанное событие error в Node бросает исключение. У библиотеки своего постоянного
+//обработчика нет, а временный из connect() снимается вместе с close — 2026-12-04 обрыв SSH
+//до рукопожатия при переподключении убил бота, и контейнер лежал, пока его не подняли руками.
+//Само соединение после ошибки закрывается (close), его подхватит следующий run().
+export function guardErrors(teamSpeak: Pick<TeamSpeak, "on">, logger: Logger): void {
+    teamSpeak.on("error", error => {
+        logger.warn({error}, "Ошибка соединения TeamSpeak");
+    });
+}
+
+//TeamSpeak.connect() из библиотеки не подходит: обработчик надо повесить ДО подключения,
+//ошибка может прийти и посреди него.
+export function connectTeamSpeak(properties: TeamSpeakProperties, logger: Logger): Promise<TeamSpeak> {
+    const teamSpeak = new TeamSpeak({...properties, autoConnect: false});
+    guardErrors(teamSpeak, logger);
+    return teamSpeak.connect();
+}
+
 //Одно долгоживущее query-подключение на процесс. Занимается только жизненным циклом,
 //операции над сервером лежат в TeamSpeakClient.
 //
@@ -32,7 +51,7 @@ export class TeamSpeakConnection {
         private readonly virtualServerId: string = "1",
         //Подключение отдельной функцией ради теста: зависание проверяется без живого TeamSpeak.
         private readonly connectTo: (properties: TeamSpeakProperties) => Promise<TeamSpeak> =
-            properties => TeamSpeak.connect(properties),
+            properties => connectTeamSpeak(properties, logger),
     ) {
     }
 

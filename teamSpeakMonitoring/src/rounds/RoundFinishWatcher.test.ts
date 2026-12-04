@@ -6,7 +6,7 @@ import type {NotificationEvent} from "../notifications/events.js";
 import {snapshotFixture} from "../test/serverFixtures.js";
 import type {ServerStatus} from "../monitoring/ServerProbe.js";
 
-const OPTIONS = {windowMs: 60_000, drop: 0.25, minBase: 20, emptyPlayers: 2, silenceWatchMs: 60_000};
+const OPTIONS = {windowMs: 60_000, drop: 0.25, minBase: 20, emptyPlayers: 2, silenceWatchMs: 60_000, restartMaxDowntimeMs: 300_000};
 const TICK_MS = 5_000;
 
 interface Recorder extends RoundFinishPublisher, DowntimeWatch {
@@ -75,33 +75,36 @@ async function feed(
     return recorder;
 }
 
-function reasons(recorder: Recorder): string[] {
-    return recorder.events.map(event => (event.type === "roundFinish" ? event.reason : event.type));
+function signals(recorder: Recorder): number[] {
+    return recorder.events.map(event => (event.type === "roundFinish" ? event.playersBefore : -1));
 }
+
+const DROP_WATCH = {serverId: 1, durationMs: undefined};
 
 //Плато перед спадом. Шестнадцати замеров хватает, чтобы заполнить минутное окно.
 const PLATEAU = Array.from({length: 16}, () => 125);
 
-test("настоящий спад из прод-логов ловится", async () => {
+test("спад из прод-логов просит частый опрос, но подписчикам ничего не говорит", async () => {
     //Ряд взят из tsbot.log, эпизод 11:03:49 — типичная форма: плато, потом обвал за несколько замеров.
+    //С итерации 27 спад — только подготовка: сообщение будет, когда перезапуск подтвердится.
     const recorder = await feed([...PLATEAU, 127, 117, 92, 80, 70, 68, 63]);
 
-    assert.equal(recorder.events.length, 1);
-    assert.equal(recorder.events[0]?.type, "roundFinish");
+    assert.deepEqual(recorder.watches, [DROP_WATCH]);
+    assert.deepEqual(recorder.events, []);
 });
 
-test("сигнал уходит один раз на эпизод, а не на каждый замер спада", async () => {
-    //Спад длится полминуты; без этого пришло бы сообщений по числу замеров.
+test("частый опрос просится один раз на спад, а не на каждый его замер", async () => {
     const recorder = await feed([...PLATEAU, 127, 117, 92, 80, 70, 68, 63, 60, 57, 54]);
 
-    assert.equal(recorder.events.length, 1);
+    assert.deepEqual(recorder.watches, [DROP_WATCH]);
 });
 
-test("в сигнале видно, с чего упали", async () => {
-    const recorder = await feed([...PLATEAU, 127, 117, 92]);
-    const event = recorder.events[0];
+test("04.12 18:04: спад за секунды до перезапуска — одно сообщение «закончен», с базой до спада", async () => {
+    //Раньше здесь уходило «похоже, заканчивается» одновременно с «упал», а «закончен» — нет.
+    const recorder = await feed([...PLATEAU, 127, 126, 118, 95, FAIL, FAIL, undefined, 0, 0, 16, 32]);
 
-    assert.equal(event?.type === "roundFinish" && event.playersBefore, 127);
+    assert.deepEqual(signals(recorder), [127]);
+    assert.deepEqual(recorder.watches[0], DROP_WATCH, "со спада — обычный срок режима");
 });
 
 test("пологий отток вечером не считается концом раунда", async () => {
@@ -134,7 +137,7 @@ test("после перезапуска возврат сервера с нул�
     //конец раунда (итерация 26), но сигнал один, а не на каждый шаг наполнения.
     const recorder = await feed([...PLATEAU, undefined, 0, 1, 14, 30, 43, 54, 66]);
 
-    assert.deepEqual(reasons(recorder), ["restart"]);
+    assert.deepEqual(signals(recorder), [125]);
 });
 
 test("обнуление без ухода в offline тоже считается перезапуском", async () => {
@@ -142,30 +145,38 @@ test("обнуление без ухода в offline тоже считаетс�
     //всех кикнув. По статусу этого не видно, но это конец раунда.
     const recorder = await feed([...PLATEAU, 0, 1, 14, 30, 43, 54, 66], () => "online");
 
-    assert.deepEqual(reasons(recorder), ["restart"]);
+    assert.deepEqual(signals(recorder), [125]);
 });
 
 test("следующий раунд снова даёт сигнал", async () => {
-    //Эпизод закрывается возвратом к базе; иначе сигнал был бы ровно один за всё время работы.
     const recorder = await feed([
         ...PLATEAU, 127, 117, 92, 70,
         //перезапуск и наполнение
         undefined, 0, 20, 60, 100, 124, 126, 125, 125, 125, 125, 125, 125, 125, 125, 125, 125, 125,
         //следующий конец раунда
-        126, 118, 88, 70,
+        126, 118, 88, 70, undefined, 0,
     ]);
 
-    assert.equal(recorder.events.length, 2);
+    assert.deepEqual(signals(recorder), [127, 126]);
+    assert.deepEqual(recorder.watches, [DROP_WATCH, DROP_WATCH]);
+});
+
+test("спад без перезапуска и возврат к базе — следующий спад снова просит частый опрос", async () => {
+    const recorder = await feed([
+        ...PLATEAU, 127, 117, 92, 100, 115, 124, 126, 125, ...PLATEAU,
+        126, 118, 88,
+    ]);
+
+    assert.deepEqual(recorder.events, []);
+    assert.deepEqual(recorder.watches, [DROP_WATCH, DROP_WATCH]);
 });
 
 //Итерация 26. Ряды — из лога arma-telegram за 29.11 (1.9.0.42): игроки досиживают до перезапуска.
 
 test("18:22: полный сервер, обрыв A2S, offline — сигнал «перезапуск» с базой до обрыва", async () => {
     const recorder = await feed([...PLATEAU, 112, FAIL, FAIL, undefined, undefined, 0, 4, 15, 26]);
-    const event = recorder.events[0];
 
-    assert.deepEqual(reasons(recorder), ["restart"]);
-    assert.equal(event?.type === "roundFinish" && event.playersBefore, 125);
+    assert.deepEqual(signals(recorder), [125]);
 });
 
 test("первая неудача на полном сервере просит частый опрос — один раз на серию", async () => {
@@ -178,7 +189,7 @@ test("первая неудача на полном сервере просит 
 test("17:05: обрыв 22 с без offline и возврат пустым — тоже перезапуск", async () => {
     const recorder = await feed([...PLATEAU, 128, FAIL, FAIL, FAIL, 0, 0, 3, 16, 38]);
 
-    assert.deepEqual(reasons(recorder), ["restart"]);
+    assert.deepEqual(signals(recorder), [128]);
 });
 
 test("потерянная датаграмма: одна неудача и снова полный — сигнала нет", async () => {
@@ -195,9 +206,32 @@ test("неудача на почти пустом сервере частого 
     assert.deepEqual(recorder.events, []);
 });
 
-test("спад, а потом перезапуск — один сигнал на эпизод, и частый опрос со спада", async () => {
-    const recorder = await feed([...PLATEAU, 127, 117, 92, FAIL, undefined, 0, 20]);
+test("01.12 14:24–14:27: сервер замолкает и возвращается полным — это не перезапуск, хоть и был offline", async () => {
+    //В каталоге Bohemia одна сессия и 122–128 игроков, а бот трижды сказал «раунд закончен».
+    const recorder = await feed([
+        ...PLATEAU, 128, FAIL, FAIL, undefined, 122, 122,
+        FAIL, FAIL, undefined, undefined, 113, 115,
+        FAIL, FAIL, undefined, 106, 120,
+    ]);
 
-    assert.deepEqual(reasons(recorder), ["drop"]);
-    assert.deepEqual(recorder.watches[0], {serverId: 1, durationMs: undefined}, "после спада — обычный срок режима");
+    assert.deepEqual(recorder.events, []);
+});
+
+test("offline без возврата — сигнала нет: перезапуск не подтверждён", async () => {
+    const recorder = await feed([...PLATEAU, FAIL, FAIL, undefined, undefined, undefined]);
+
+    assert.deepEqual(recorder.events, []);
+});
+
+test("вернулся пустым после долгого простоя — это не конец раунда", async () => {
+    //Пять минут при шаге 5 с — 60 замеров; простой дольше — авария или обслуживание.
+    const recorder = await feed([...PLATEAU, FAIL, undefined, ...Array.from({length: 61}, () => undefined), 0]);
+
+    assert.deepEqual(recorder.events, []);
+});
+
+test("замолкал, вернулся полным, а потом настоящий перезапуск — один сигнал", async () => {
+    const recorder = await feed([...PLATEAU, FAIL, undefined, 124, 125, 125, FAIL, FAIL, undefined, 0, 3]);
+
+    assert.deepEqual(signals(recorder), [125]);
 });

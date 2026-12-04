@@ -1,4 +1,4 @@
-import type {Notifier, NotificationEventOf, RoundFinishReason} from "./events.js";
+import type {Notifier, NotificationEventOf} from "./events.js";
 import {escapeHtml} from "../telegram/escapeHtml.js";
 
 //Одна операция, как и у TelegramStatusNotifier: адресата подставляет composition root.
@@ -7,37 +7,21 @@ export interface MessageSender {
 }
 
 //Текст сигнала о конце раунда. Отдельный класс от TelegramStatusNotifier, потому что это другая
-//логика доставки: там переходы статуса и своя дедупликация, здесь однократный прогноз.
+//логика доставки: там переходы статуса и своя дедупликация, здесь однократный факт.
 //
 //Дедупликацией НЕ оборачивается намеренно. Во-первых, повторов не бывает — наблюдатель сигналит
-//один раз на эпизод. Во-вторых, сигнал ценен полторы минуты: повторить упавшую доставку через
-//минуту значит сказать «скоро освободится» тогда, когда уже освободилось и заполнилось снова.
+//один раз на перезапуск. Во-вторых, сигнал ценен минуту-две: повторить упавшую доставку через
+//минуту значит сказать «места освободились» тогда, когда сервер уже заполнился снова.
 export class RoundFinishNotifier implements Notifier<"roundFinish"> {
     constructor(private readonly sender: MessageSender) {
     }
 
+    //Сообщение приходит, когда перезапуск уже подтверждён: сервер вернётся пустым через десятки секунд.
     public async notify(event: NotificationEventOf<"roundFinish">): Promise<void> {
-        await this.sender.send(TEXTS[event.reason](event));
+        await this.sender.send([
+            `🔄 <b>${escapeHtml(event.snapshot.config.name)}</b>`,
+            `Раунд закончен, (было ${event.playersBefore} бездельников).`,
+            "Самое время начать ебланить.",
+        ].join("\n"));
     }
 }
-
-//Record: новая причина без текста не скомпилируется.
-const TEXTS: Record<RoundFinishReason, (event: NotificationEventOf<"roundFinish">) => string> = {
-    drop: event => {
-        const maxPlayers = event.snapshot.currentInfo?.maxPlayers;
-        const players = event.snapshot.currentInfo?.players;
-
-        return [
-            `⏳ <b>${escapeHtml(event.snapshot.config.name)}</b>`,
-            `Похоже, раунд заканчивается: было ${event.playersBefore}` +
-            (players === undefined ? "" : `, стало ${players}${maxPlayers === undefined ? "" : `/${maxPlayers}`}`),
-            "Самое время начать ебланить.",
-        ].join("\n");
-    },
-    //Сообщение приходит, когда перезапуск уже подтверждён: сервер вернётся пустым через десятки секунд.
-    restart: event => [
-        `🔄 <b>${escapeHtml(event.snapshot.config.name)}</b>`,
-        `Раунд закончен, (было ${event.playersBefore} бездельников).`,
-        "Самое время начать ебланить.",
-    ].join("\n"),
-};
