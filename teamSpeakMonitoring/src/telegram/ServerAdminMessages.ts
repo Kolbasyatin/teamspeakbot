@@ -132,20 +132,28 @@ export function renderAdminCard(server: AdminServer, origin: ListOrigin): {text:
             server.sources.length === 0 ? "Источников нет." : "Источники:",
             ...server.sources.map(renderSource),
             "",
-            `Править: <code>/server_edit ${server.id} name=… address=… position=N|off</code>`,
-            `Источник: <code>/source_add ${server.id} &lt;тип&gt; …</code>, <code>/source_edit &lt;id&gt; …</code>`,
+            `Сервер: <code>/server_edit ${server.id} name=… address=… position=N|off</code>`,
+            ...(server.sources.length === 0
+                ? []
+                : ["Источник: нажмите на его команду выше — она скопируется. Оставьте только то, что меняете, и отправьте: "
+                    + "названные параметры заменятся, остальные останутся как были."]),
+            `Добавить источник: <code>/source_add ${server.id} a2s port=…</code> или <code>/source_add ${server.id} bohemia</code>`,
+            "Все параметры — /source_edit без аргументов.",
         ].join("\n"),
         keyboard,
     };
 }
 
+//Под источником — готовая команда правки с его текущими параметрами: её копируют касанием,
+//меняют нужное и отправляют. id источника отдельно искать не приходится.
 function renderSource(source: AdminSource): string {
     const head = `#${source.id} ${escapeHtml(source.queryType)} · ${source.role} · prio ${source.priority} · ${source.enabled ? "вкл" : "выкл"}`;
-    const details = source.config === undefined
-        ? `⚠️ непригоден: ${escapeHtml(source.problem ?? "конфиг не разбирается")}`
-        : `<code>${escapeHtml(describeParams(source.config))}</code>`;
+    const params = source.config ?? source.raw;
+    const command = `<code>${escapeHtml(`/source_edit ${source.id} ${params === undefined ? "…" : describeParams(params)}`)}</code>`;
 
-    return `${head}\n    ${details}`;
+    return source.config === undefined
+        ? `${head}\n    ⚠️ непригоден: ${escapeHtml(source.problem ?? "конфиг не разбирается")}\n    ${command}`
+        : `${head}\n    ${command}`;
 }
 
 //Конфиг в том же виде, в каком его вводят: ключ=значение, карта полей — fields.<поле>=<путь>.
@@ -200,12 +208,26 @@ export const SERVER_ADMIN_HELP = [
     "position — место в верху всех списков: 1 — самый верх; off — снять, сервер пойдёт по имени",
     "<code>/server_delete &lt;id&gt;</code> — с подтверждением",
     "",
+    "<b>Источники опроса</b>",
+    "У источника свой id, не равный id сервера: он стоит в карточке /server &lt;id&gt; — строка «#7 a2s · primary …».",
     "<code>/source_add &lt;id сервера&gt; &lt;тип&gt; параметры…</code>",
-    "<code>/source_edit &lt;id источника&gt; параметры…</code>",
+    "<code>/source_edit &lt;id источника&gt; параметры…</code> — меняет только названные параметры",
     "<code>/source_delete &lt;id источника&gt;</code>",
-    "Общие параметры: role=primary|secondary, priority=N (меньше — важнее), enabled=on|off",
-    ...QUERY_TYPES.map(type => `${type}: ${escapeHtml(describeSourceForm(type))}`),
     "",
-    "Пример: <code>/source_add 14 a2s port=17771</code> — хост и таймаут подставятся сами.",
-    "id видно в /serverlist.",
+    "Параметры по типам:",
+    ...QUERY_TYPES.map(type => `• ${type}: ${escapeHtml(describeSourceForm(type))}`),
+    "• у всех: role=primary|secondary, priority=N (меньше — важнее), enabled=on|off",
+    "",
+    "Адрес у источника пишется не так, как у сервера (<code>address=host:port</code> — это игровой адрес):",
+    "• a2s — <code>host=… port=…</code> раздельно: порт A2S свой, не игровой (у #1 игра 2001, A2S 17771)",
+    "• bohemia — <code>hostAddress=host:port</code>, ровно игровой адрес: по нему сервер ищется в каталоге",
+    "",
+    "Примеры:",
+    "<code>/source_add 14 a2s port=17771</code> — хост и таймаут возьмутся из адреса сервера",
+    "<code>/source_add 14 bohemia</code> — hostAddress = адрес сервера",
+    "<code>/source_edit 7 host=195.18.27.179 port=2005</code> — сервер переехал",
+    "<code>/source_edit 7 enabled=off</code> — выключить источник",
+    "",
+    "Сменили адрес сервера — поправьте и источники: они его не повторяют за сервером.",
+    "id серверов видно в /serverlist.",
 ].join("\n");

@@ -7,6 +7,7 @@ import {BROADCAST_CONFIRM_PATTERN} from "./BroadcastMessages.js";
 import {ADMIN_MANAGE_PATTERN, ADMIN_VIEW_PATTERN} from "./ServerAdminMessages.js";
 import {LIST_ACTION_PATTERN} from "./ServerListMessage.js";
 import {STATUS_REFRESH} from "./ServerStatusMessage.js";
+import {AUDIT_RUN} from "./ServerAuditMessage.js";
 import {
     PLAYER_CARD_PATTERN,
     PLAYER_HISTORY_PATTERN,
@@ -58,6 +59,7 @@ export const COMMAND_ACCESS: Readonly<Record<string, Permission>> = {
 
     //Карточка — просмотр (по чату), всё остальное — правка (по человеку).
     server: "ROLE_SERVER_ADMIN_VIEW",
+    actual: "ROLE_SERVER_AUDIT",
     server_add: "ROLE_SERVER_MANAGE",
     server_edit: "ROLE_SERVER_MANAGE",
     server_delete: "ROLE_SERVER_MANAGE",
@@ -99,6 +101,8 @@ export const CALLBACK_ACCESS: readonly CallbackAccessRule[] = [
     {match: PLAYER_QUEUE_PATTERN, permission: "ROLE_PLAYER_QUEUE"},
     //Админская карточка: открыть и проверить — просмотр, вкл/выкл и удаление — правка.
     {match: ADMIN_VIEW_PATTERN, permission: "ROLE_SERVER_ADMIN_VIEW"},
+    //Внеочередной обход — под тем же правом, что /actual: ничего не меняет, только опрашивает.
+    {match: AUDIT_RUN, permission: "ROLE_SERVER_AUDIT"},
     {match: ADMIN_MANAGE_PATTERN, permission: "ROLE_SERVER_MANAGE"},
     //Листание /chats.
     {match: CHAT_LIST_PATTERN, permission: "ROLE_CHAT_LIST"},

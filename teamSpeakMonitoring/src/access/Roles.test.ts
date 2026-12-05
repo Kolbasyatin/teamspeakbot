@@ -56,8 +56,8 @@ test("/who не по умолчанию: кто сейчас в TeamSpeak, ви�
     assert.ok(permissionsOfRole("ROLE_TS_USER").has("ROLE_TS_VIEW"));
 });
 
-test("список чатов, обратная связь и рассылки — только у root, ни у одной другой группы", () => {
-    for (const permission of ["ROLE_CHAT_LIST", "ROLE_FEEDBACK_VIEW", "ROLE_BROADCAST"] as const) {
+test("список чатов, обратная связь, рассылки и обход каталога — только у root, ни у одной другой группы", () => {
+    for (const permission of ["ROLE_CHAT_LIST", "ROLE_FEEDBACK_VIEW", "ROLE_BROADCAST", "ROLE_SERVER_AUDIT"] as const) {
         assert.ok(permissionsOfRole("ROLE_ROOT").has(permission));
 
         for (const group of ROLE_GROUPS) {
@@ -66,6 +66,14 @@ test("список чатов, обратная связь и рассылки �
             }
         }
     }
+});
+
+test("обход каталога можно выдать отдельно: роль есть, админу серверов сама не достаётся", () => {
+    assert.equal(parseRole("server_audit"), "ROLE_SERVER_AUDIT");
+    assert.ok(!permissionsOfRole("ROLE_SERVER_ADMIN").has("ROLE_SERVER_AUDIT"));
+    //Выдать может только тот, у кого она есть сам, — то есть root.
+    assert.equal(manageRefusal(permissionsOfRoles(["ROLE_ROOT"]), true, "ROLE_SERVER_AUDIT"), undefined);
+    assert.equal(manageRefusal(permissionsOfRoles(["ROLE_USER_ADMIN"]), false, "ROLE_SERVER_AUDIT"), "exceedsOwn");
 });
 
 test("группу TeamSpeak выдаёт root и админ, у которого она есть; админ без неё — нет", () => {

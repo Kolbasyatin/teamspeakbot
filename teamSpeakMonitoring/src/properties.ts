@@ -441,6 +441,31 @@ const stateSyncConfig = convict<StateSyncProperties>({
     },
 });
 
+//Обход каталога (итерация 28): отвечают ли все включённые серверы, в том числе без подписчиков.
+export interface ServerAuditProperties {
+    intervalMs: number;
+    alertAfterMs: number;
+}
+
+const serverAuditConfig = convict<ServerAuditProperties>({
+    //Раз в час: адрес меняют редко, а простой на обслуживание короче тревоги. 0 — обхода по
+    //расписанию нет, /actual проверяет только по кнопке.
+    intervalMs: {
+        doc: "Interval in milliseconds between checks of every catalog server; 0 disables the schedule",
+        format: "nat",
+        default: 3_600_000,
+        env: "SERVER_AUDIT_INTERVAL_MS",
+    },
+    //Сколько сервер должен молчать, чтобы root получил сообщение. По времени, а не по числу
+    //проверок: ручные проверки и рестарты бота тревогу не приближают.
+    alertAfterMs: {
+        doc: "How long a catalog server must stay silent before root is told",
+        format: "nat",
+        default: 7_200_000,
+        env: "SERVER_AUDIT_ALERT_AFTER_MS",
+    },
+});
+
 //Версия сборки: SHA коммита, из которого собран образ (ARG в Dockerfile, build-args в workflow).
 //Вне образа — dev.
 export interface BuildProperties {
@@ -605,6 +630,7 @@ tgConfig.validate({allowed: "strict"});
 monitorConfig.validate({allowed: "strict"});
 stateSyncConfig.validate({allowed: "strict"});
 buildConfig.validate({allowed: "strict"});
+serverAuditConfig.validate({allowed: "strict"});
 teamSpeakQueryConfig.validate({allowed: "strict"});
 bohemiaConfig.validate({allowed: "strict"});
 playerObserverConfig.validate({allowed: "strict"});
@@ -617,6 +643,7 @@ export const tgProperties = tgConfig.getProperties();
 export const monitorProperties = monitorConfig.getProperties();
 export const stateSyncProperties = stateSyncConfig.getProperties();
 export const buildProperties = buildConfig.getProperties();
+export const serverAuditProperties = serverAuditConfig.getProperties();
 export const teamSpeakQueryProperties = teamSpeakQueryConfig.getProperties();
 export const roundFinishProperties = roundFinishConfig.getProperties();
 export const bohemiaProperties = bohemiaConfig.getProperties();

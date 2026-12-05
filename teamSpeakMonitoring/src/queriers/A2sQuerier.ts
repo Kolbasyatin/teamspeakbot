@@ -39,11 +39,12 @@ export class A2sQuerier implements Querier {
         }
     }
 
-    //A2S отдаёт 15 полей, домену нужны два. Остальное здесь и остаётся.
+    //A2S отдаёт 15 полей, домену нужны три. Остальное здесь и остаётся.
     private toQueryResult(info: ServerInfo): ServerQueryResult {
         return {
             players: info.players,
             maxPlayers: info.maxPlayers,
+            ...(info.name ? {serverName: info.name} : {}),
         };
     }
 }

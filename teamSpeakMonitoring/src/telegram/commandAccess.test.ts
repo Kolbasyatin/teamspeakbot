@@ -21,6 +21,7 @@ import {BroadcastCommands, type BroadcastLauncher} from "./BroadcastCommands.js"
 import type {BroadcastStore, MailingListStore} from "../broadcasts/Broadcasts.js";
 import {encodePlayerCard, encodePlayerHistory, encodePlayerInfo, encodePlayerPick, encodePlayerQueue, encodePlayerWait} from "./PlayerMessages.js";
 import {silentLogger} from "../test/silentLogger.js";
+import {ServerAuditCommands, type ServerAuditView} from "./ServerAuditCommands.js";
 
 //Карта прав обязана совпадать с тем, что наборы реально слушают. Расхождение в одну сторону —
 //команда, которую страж никому не пропустит (не работает вовсе). В другую — право в карте
@@ -67,6 +68,7 @@ function allCommandSets(): BotCommands[] {
             {} as unknown as AdminServerChecker,
             silentLogger,
         ),
+        new ServerAuditCommands({} as unknown as ServerAuditView, silentLogger),
         new FeedbackCommands(
             {} as unknown as FeedbackStore,
             {} as unknown as ChatRegistry,

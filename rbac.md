@@ -45,7 +45,8 @@ ROLE_ROOT ──┬── ROLE_PLAYER_USER ──┐
             ├── ROLE_TS_USER                                    (/who — только по выдаче)
             ├── ROLE_CHAT_LIST                                  (/chats — право только root)
             ├── ROLE_FEEDBACK_VIEW                              (/feedback — право только root)
-            └── ROLE_BROADCAST                                  (/send, /lists — право только root)
+            ├── ROLE_BROADCAST                                  (/send, /lists — право только root)
+            └── ROLE_SERVER_AUDIT                               (/actual — право только root)
 ```
 
 | Группа | Право | Команды | Кнопки |
@@ -65,6 +66,7 @@ ROLE_ROOT ──┬── ROLE_PLAYER_USER ──┐
 | **ROLE_TS_USER** (2026-11-24) — только по выдаче | `ROLE_TS_VIEW` | `/who` | — |
 | **ROLE_ROOT** напрямую (2026-11-24) | `ROLE_CHAT_LIST` — по чату | `/chats` — все чаты, писавшие боту: личка или группа, с какого дня, роли, подписки; `/chats <chat_id>` — история чата | `ch:<страница>`, `cht:<chat_id>:<страница>` (листание) |
 | | `ROLE_FEEDBACK_VIEW` — по чату | `/feedback` — вся обратная связь с ответами | `fb:<страница>` |
+| | `ROLE_SERVER_AUDIT` — по чату (итерация 28) | `/actual` — какие серверы каталога не отвечают. В `ROLE_SERVER_ADMIN` не входит: другим — `/grant <chat_id> server_audit` | `au:run` (внеочередной обход) |
 | | `ROLE_BROADCAST` — по человеку | `/send`, `/broadcasts`, `/lists`, `/list_add`, `/list_delete`, `/list_include`, `/list_exclude` | `bc:y:<id>`, `bc:n:<id>` (подтвердить, отменить) |
 | **ROLE_USER_ADMIN** | `ROLE_ACCESS_MANAGE` | `/grant`, `/revoke`, `/roles` | — |
 | **ROLE_SERVER_ADMIN** (итерация 14) | `ROLE_SERVER_ADMIN_VIEW` — по чату | `/server <id>`; `/serverlist` показывает все серверы с `#id` | `a:o`, `a:k` (открыть, проверить) |

@@ -65,6 +65,9 @@ export interface ServerQueryResult {
     queueMaxSize?: number | undefined;
     //Секунды, как отдаёт Bohemia (positionAvgWaitTime).
     queueAvgWaitTime?: number | undefined;
+    //Как сервер называет себя сам (A2S). Не имя из нашего каталога: то задаёт администратор,
+    //и оно обычно короче. Нужно, чтобы заметить, что на адресе отвечает уже другой сервер (итерация 28).
+    serverName?: string | undefined;
     //Как есть из источника. У Bohemia это либо человекочитаемое имя («Командующий - Колгуев»),
     //либо ключ локализации («#AR-Campaign_ScenarioName_Everon») — зависит от сервера. Что с этим
     //делать при показе, решает потребитель; здесь хранится то, что пришло.
@@ -97,6 +100,7 @@ export const SERVER_QUERY_FIELDS: Record<ServerQueryField, ServerQueryFieldKind>
     queueSize: "number",
     queueMaxSize: "number",
     queueAvgWaitTime: "number",
+    serverName: "string",
     scenarioName: "string",
     directJoinCode: "string",
     dataUpdatedAt: "number",

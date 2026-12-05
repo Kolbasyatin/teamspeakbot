@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import type {AdminServer, AdminSource} from "../servers/ServerAdminModel.js";
 import {
     ADMIN_MANAGE_PATTERN,
+    SERVER_ADMIN_HELP,
     ADMIN_VIEW_PATTERN,
     CATALOG_START,
     cardReadiness,
@@ -74,7 +75,8 @@ test("карточка показывает id, источники с конфи
     assert.match(text, /#14 Test &lt;b&gt;/);
     assert.match(text, /подписчиков: 3/);
     assert.match(text, /#34 a2s · primary · prio 0 · вкл/);
-    assert.match(text, /host=37\.48\.253\.41 port=17771 timeout=5000/);
+    assert.match(text, /<code>\/source_edit 34 host=37\.48\.253\.41 port=17771 timeout=5000<\/code>/);
+    assert.match(text, /\/source_add 14 a2s port=…/);
     assert.match(text, /🟢 готов/);
 });
 
@@ -83,6 +85,8 @@ test("непригодный источник показан с причиной
     const {text} = renderAdminCard(broken, CATALOG_START);
 
     assert.match(text, /⚠️ непригоден: port: нужно целое число/);
+    //Даже непригодный источник можно поправить скопированной командой — с тем, что лежит в базе.
+    assert.match(text, /\/source_edit 34 host=37\.48\.253\.41 port=17771 timeout=5000/);
     assert.equal(cardReadiness(broken), "noSources");
     assert.match(text, /включён, но опрашивать нечем/);
 });
@@ -130,4 +134,9 @@ test("значок готовности: черновик и поломка ра
 test("карточка показывает позицию в списке", () => {
     assert.match(renderAdminCard(server({listPosition: 1}), CATALOG_START).text, /📌 Позиция в списке: 1/);
     assert.match(renderAdminCard(server(), CATALOG_START).text, /Позиция в списке: нет/);
+});
+
+test("справка объясняет, что адрес у источника задаётся по-своему для каждого типа", () => {
+    assert.match(SERVER_ADMIN_HELP, /a2s — <code>host=… port=…<\/code>/);
+    assert.match(SERVER_ADMIN_HELP, /bohemia — <code>hostAddress=host:port<\/code>/);
 });

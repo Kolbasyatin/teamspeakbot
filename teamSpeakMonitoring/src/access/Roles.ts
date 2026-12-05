@@ -39,6 +39,9 @@ export const PERMISSIONS = [
     //Рассылки и списки рассылки (/send, /lists, /list_*, /broadcasts). Только у root, остальным —
     //поштучно. По ЧЕЛОВЕКУ: рассылка — действие, как раздача прав (итерация 24).
     "ROLE_BROADCAST",
+    //Какие серверы каталога не отвечают (/actual) и внеочередной обход (итерация 28). Только у root,
+    //остальным — поштучно: в ROLE_SERVER_ADMIN не входит. По чату, как любой просмотр.
+    "ROLE_SERVER_AUDIT",
 ] as const;
 
 export type Permission = typeof PERMISSIONS[number];
@@ -99,6 +102,7 @@ export const ROLE_HIERARCHY: Readonly<Record<RoleGroup, readonly Role[]>> = {
         "ROLE_CHAT_LIST",
         "ROLE_FEEDBACK_VIEW",
         "ROLE_BROADCAST",
+        "ROLE_SERVER_AUDIT",
         "ROLE_USER_ADMIN",
         "ROLE_SERVER_ADMIN",
     ],

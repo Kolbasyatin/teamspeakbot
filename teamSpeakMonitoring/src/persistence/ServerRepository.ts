@@ -69,7 +69,7 @@ export class ServerRepository {
             [true],
         );
 
-        const sourcesByServer = await this.findEnabledSources();
+        const sourcesByServer = await this.findEnabledSources(true);
 
         return servers.map(server => toStoredServer(server, sourcesByServer.get(Number(server.id)) ?? []));
     }
@@ -187,13 +187,35 @@ export class ServerRepository {
         return toStoredServer(server, sources);
     }
 
+    //Весь каталог с источниками — для обхода (итерация 28): тот же отбор, что у /serverlist,
+    //без условия на подписку. Серверы без подписчиков не опрашиваются, и как раз о них иначе
+    //не узнать, что они переехали.
+    public async findCatalogStored(): Promise<StoredServer[]> {
+        const servers = await this.pool.query<ServerRow[]>(
+            `
+                SELECT id,
+                       name,
+                       game_address AS gameAddress
+                FROM monitored_servers server
+                WHERE enabled = ?
+                  AND ${HAS_ENABLED_SOURCE}
+                ORDER BY id
+            `,
+            [true],
+        );
+        const sourcesByServer = await this.findEnabledSources(false);
+
+        return servers.map(server => toStoredServer(server, sourcesByServer.get(Number(server.id)) ?? []));
+    }
+
     //Без ORDER BY по приоритету намеренно: порядок источников — это порядок слияния данных,
     //то есть доменное правило, и сортирует их buildMonitorConfigs. Будь порядок на совести
     //запроса, забытый ORDER BY в новой реализации молча менял бы то, чьи данные побеждают.
     //
     //Условия отбора повторяют findMonitored слово в слово, и это не лишнее: источники читаются
     //отдельным запросом, поэтому без них сюда приедут источники серверов, которых в выдаче нет.
-    private async findEnabledSources(): Promise<Map<number, SourceRow[]>> {
+    //subscribedOnly = false — для обхода каталога, где подписка не важна.
+    private async findEnabledSources(subscribedOnly: boolean): Promise<Map<number, SourceRow[]>> {
         const rows = await this.pool.query<SourceRow[]>(
             `
                 SELECT source.id,
@@ -206,11 +228,11 @@ export class ServerRepository {
                          JOIN monitored_servers server ON server.id = source.server_id
                 WHERE source.enabled = ?
                   AND server.enabled = ?
-                  AND EXISTS (SELECT 1
-                              FROM server_subscriptions subscription
-                              WHERE subscription.server_id = server.id)
+                  AND (? = FALSE OR EXISTS (SELECT 1
+                                            FROM server_subscriptions subscription
+                                            WHERE subscription.server_id = server.id))
             `,
-            [true, true],
+            [true, true, subscribedOnly],
         );
 
         const byServer = new Map<number, SourceRow[]>();

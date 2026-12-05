@@ -37,6 +37,7 @@ import {
     teamSpeakQueryProperties,
     bohemiaProperties,
     playerObserverProperties,
+    serverAuditProperties,
 } from "./properties.js";
 import {notifierConfig} from "./notifierConfig.js";
 import {NotificationDispatcher} from "./notifications/NotificationDispatcher.js";
@@ -82,6 +83,10 @@ import {StatusDeliveryRepository} from "./persistence/StatusDeliveryRepository.j
 import {StatusDeliveryJournal} from "./notifications/StatusDeliveryJournal.js";
 import {StateStoreNotifier} from "./notifications/StateStoreNotifier.js";
 import {renderStartupNotice, type StartupReport} from "./telegram/StartupNoticeMessage.js";
+import {ServerAudit} from "./servers/ServerAudit.js";
+import {ServerAuditRepository} from "./persistence/ServerAuditRepository.js";
+import {ServerAuditCommands} from "./telegram/ServerAuditCommands.js";
+import {renderAuditAlert} from "./telegram/ServerAuditMessage.js";
 
 //Предупреждения сборки конфигов — единственное место, где они превращаются в текст.
 //switch, а не if: новый вариант BuildNotice обязан получить свою ветку, иначе присваивание
@@ -289,6 +294,33 @@ async function main(): Promise<any> {
         feedbackRecipients,
         log.child({component: "feedback"}),
     );
+    //Обход каталога (итерация 28): отвечают ли все включённые серверы, в том числе без подписчиков.
+    //Опрос разовый, мимо probe — тем же checkOnce, что у кнопки «Проверить». Молчащий дольше
+    //SERVER_AUDIT_ALERT_AFTER_MS — сообщение root; что молчит сейчас — /actual.
+    const serverAudit = new ServerAudit(
+        {
+            findAuditTargets: async () => {
+                const {configs, notices} = buildMonitorConfigs(await serverRepository.findCatalogStored());
+
+                notices.forEach(logBuildNotice);
+
+                return configs;
+            },
+        },
+        new ServerAuditRepository(pool),
+        {check: config => monitor.checkOnce(config)},
+        networkWatch,
+        alerts => {
+            const now = new Date();
+
+            for (const alert of alerts) {
+                log.warn({kind: alert.kind, serverId: alert.server.id}, "Обход каталога: сообщение root");
+                tellRoot(renderAuditAlert(alert, now), "об обходе каталога");
+            }
+        },
+        serverAuditProperties,
+        log.child({component: "serverAudit"}),
+    );
     const accessCommands = new AccessCommands(access, subscriptionRepository, chatMenus, log.child({component: "access"}));
     //Журнал команд и история чата (итерация 23): пишет страж прав, читает /chats <chat_id>.
     const chatHistory = new ChatHistoryRepository(pool);
@@ -332,6 +364,7 @@ async function main(): Promise<any> {
             new BroadcastCommands(broadcastRepository, broadcastRepository, broadcastRunner, log.child({component: "broadcast"})),
             feedbackCommands,
             serverAdminCommands,
+            new ServerAuditCommands(serverAudit, log.child({component: "serverAudit"})),
             new TeamSpeakCommands(teamSpeakClient),
             ...(playerFeature ? [playerFeature.commands] : []),
             new SubscriptionCommands(serverRepository, subscriptionRepository, {
@@ -517,6 +550,18 @@ async function main(): Promise<any> {
         playerScheduler.sync(playerFeature.tasks);
     }
 
+    //Обход каталога — своим планировщиком: интервал часовой, остановка своя. Первый тик сразу после
+    //старта, но серверы, проверенные меньше полуинтервала назад, он пропускает. 0 — только по кнопке.
+    const serverAuditScheduler = new Scheduler<ScheduledTask>(log);
+
+    if (serverAuditProperties.intervalMs > 0) {
+        serverAuditScheduler.sync([{
+            id: "serverAudit",
+            run: (): Promise<void> => serverAudit.run(),
+            getNextDelayMs: (): number => serverAuditProperties.intervalMs,
+        }]);
+    }
+
     monitor.on("stateUpdated", snapshots => {
         void dispatcher.notify({
             type: "serverStateUpdated",
@@ -538,20 +583,9 @@ async function main(): Promise<any> {
         });
     });
 
-    //Потеря связи у самого мониторинга — root, не подписчикам: статусы на это время заморожены.
-    const tellRoot = (text: string): void => {
-        const sender = telegramBot?.sender;
-
-        for (const chatId of sender ? tgProperties.rootChatIds : []) {
-            void sender!.send(chatId, text).catch(error => {
-                log.warn({error, chatId}, "Не удалось сообщить root о связи мониторинга");
-            });
-        }
-    };
-
     networkWatch.on("lost", event => {
         log.warn({reason: event.reason}, "У мониторинга нет связи — падения серверов не объявляются");
-        tellRoot(renderNetworkLost(event));
+        tellRoot(renderNetworkLost(event), "о связи мониторинга");
     });
 
     networkWatch.on("restored", event => {
@@ -559,7 +593,7 @@ async function main(): Promise<any> {
             {lostAt: event.lostAt.toISOString(), downMs: event.at.getTime() - event.lostAt.getTime()},
             "Связь у мониторинга восстановлена",
         );
-        tellRoot(renderNetworkRestored(event));
+        tellRoot(renderNetworkRestored(event), "о связи мониторинга");
     });
 
     // Admin endpoints обновляют runtime-список серверов в мониторе.
@@ -574,6 +608,19 @@ async function main(): Promise<any> {
             log.error({error}, "Failed to force sync monitor servers");
         });
     });
+
+    //Сообщения самому боту, не подписчикам: потеря связи у мониторинга (статусы на это время
+    //заморожены), молчащий сервер каталога. Функция, а не константа: ей пользуется обход каталога,
+    //собранный выше.
+    function tellRoot(text: string, about: string): void {
+        const sender = telegramBot?.sender;
+
+        for (const chatId of sender ? tgProperties.rootChatIds : []) {
+            void sender!.send(chatId, text).catch(error => {
+                log.warn({error, chatId}, `Не удалось сообщить root ${about}`);
+            });
+        }
+    }
 
     //Прочитать строки и собрать из них доменные конфиги — два разных шага, и сшиты они здесь.
     //Репозиторий отдаёт только то, что лежит в хранилище; правила «кто главный» и «кого
@@ -634,6 +681,7 @@ async function main(): Promise<any> {
         monitor.stop();
         stateSyncScheduler.stop();
         playerScheduler.stop();
+        serverAuditScheduler.stop();
         if (telegramBot) {
             await telegramBot.stop();
         }
@@ -711,6 +759,7 @@ async function main(): Promise<any> {
     //Лента событий стартует вместе с остальным: курсор в БД, поэтому пропущенное за время простоя
     //догонится само.
     playerScheduler.start();
+    serverAuditScheduler.start();
     telegramBot?.start();
     //Root узнаёт о рестарте: версия, сколько бот не работал, восстановились ли статусы. Подписчикам
     //не пишем — для них рестарт теперь незаметен. sendMessage от long polling не зависит.
